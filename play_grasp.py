@@ -21,6 +21,8 @@ ap.add_argument("--episodes", type=int, default=10)
 ap.add_argument("--no-view", action="store_true")
 ap.add_argument("--slow", type=float, default=2.0)
 ap.add_argument("--model", default="final_model.zip")
+ap.add_argument("--stochastic", action="store_true",
+                help="sample actions with exploration noise, as during training")
 args = ap.parse_args()
 
 venv = DummyVecEnv([lambda: make_grasp_env(seed=1234, phase=args.phase)])
@@ -43,7 +45,7 @@ grip_steps = 0
 obs = venv.reset()
 ep = 0
 while ep < args.episodes:
-    action, _ = model.predict(obs, deterministic=True)
+    action, _ = model.predict(obs, deterministic=not args.stochastic)
     obs, _, done, info = venv.step(action)
     grip_steps += info[0]["grip"]
     if viewer is not None:
@@ -66,7 +68,7 @@ while ep < args.episodes:
 def pct(key):
     return 100 * np.mean([r[key] for r in rows]) if rows else 0.0
 
-print(f"\nEpisodes: {len(rows)}   phase: {args.phase}")
+print(f"\nEpisodes: {len(rows)}   phase: {args.phase}   actions: {'stochastic' if args.stochastic else 'deterministic'}")
 print(f"  grip formed at some point : {pct('gripped_ever'):5.0f} %")
 print(f"  grip at end of episode    : {pct('grip_end'):5.0f} %")
 print(f"  lifted >= {100 * LIFT_OK:.0f} cm and held   : {pct('held'):5.0f} %")
@@ -74,6 +76,6 @@ print(f"  dropped after lifting     : {pct('dropped'):5.0f} %")
 print(f"  mean max height           : {100 * np.mean([r['max_h'] for r in rows]):5.1f} cm")
 print(f"  SUCCESS RATE ({args.phase})      : {pct('success'):5.0f} %")
 
-if viewer is not None:
-    viewer.close()
-venv.close()
+# exit immediately: avoids the harmless segmentation fault MuJoCo's viewer can
+# cause while Python tears everything down
+os._exit(0)
