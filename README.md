@@ -1,48 +1,71 @@
 # MyoHand Curriculum RL: teaching a tendon-driven hand to reach, grasp and lift
 
+![MuJoCo training environment: the MyoSuite arm and hand with its muscle-tendon units in red, and the cube on the table](images/myohand_render_wide.jpg)
+
 A simulated human arm and hand, moved by **63 muscles pulling on tendons**, learns to reach for a cube, grasp it and lift it by **reinforcement learning (PPO)** in **MuJoCo**. The skill is taught as a curriculum: each stage starts from the policy trained in the stage before.
 
-The project connects to my master's thesis on a cable-driven tensegrity ankle. There, joint torque = S × cable tensions was solved analytically for 3 cables; here MuJoCo computes the tendon moment arms for 63 cables, and the agent learns the tension distribution by trial and error.
+The project connects to my project thesis on a cable-driven tensegrity ankle. There, joint torque = S × cable tensions was solved analytically for 3 cables; here MuJoCo computes the tendon moment arms for 63 cables, and the agent learns the tension distribution by trial and error.
 
 ## Results so far
 
+All results are measured with the deterministic (noise-free) policy.
+
 | Stage | Task | Result | Test |
 |---|---|---|---|
-| 1 Reach | Palm to a cube placed anywhere on the table | **80 % success** (palm within 5 cm of the cube centre), mean final distance 3.2 cm | 20 episodes, deterministic policy, after 5M training steps |
-| 2a Grasp (v1) | Close the fingers around the cube | Grip formed in **42 %** of episodes; still held at the end in **20 %** | 50 episodes, deterministic policy, after 5M further steps |
-| 2a Grasp (v2) | Same, with a reward for holding the grip | training in progress | |
-| 2b Lift + hold | Lift the cube 5 cm and hold it | planned | |
+| 1 Reach | Palm to a cube placed anywhere on the table | **80 %** success (palm within 5 cm of the cube centre), mean final distance 3.2 cm | 20 episodes, after 5M steps |
+| 2a Grasp v1 | Close the fingers around the cube | Grip formed in 42 %, held at the end in **20 %** | 50 episodes |
+| 2a Grasp v2 | Same, contact-based grip + reward for holding | Grip held for the final 0.5 s in **62 %**, grip formed in 76 % | 50 episodes, after 8M steps |
+| 2b Lift v2 | Lift the cube 5 cm and hold it | Grip formed in 100 %, lifted **0 %**, max height ≈ 1 cm | 10 episodes |
+| 2b Lift v3 | Rebalanced lift reward | Lifted **0 %**, max height ≈ 1.2 cm (some episodes 2–3 cm) | 10 episodes |
+| 2b Lift v4 | Side grips only + lighter cube (50 g) | training | |
 
 Stage 1 improved from 64 % to 80 % after continuing training with stabilised PPO updates (lower learning rate, `target_kl` early stopping).
+
+## Reward design log
+
+Most of the work in this project is reward design: the agent does exactly what the reward pays for, by the cheapest route it can find. Each version below fixed a failure seen in the metrics.
+
+| Version | Observed failure | Diagnosis | Change |
+|---|---|---|---|
+| Reach | The palm stopped 6–10 cm short of the cube | The success radius (3 cm) was smaller than the cube itself (5.7 cm wide) | Success and bonus at 5 cm, the cube's surface |
+| Grasp v2 | Grips formed but were let go (20 % held) | Fingers hovering near the cube paid almost as much as gripping; letting go cost nothing; the distance-based grip test flickered | Grip detected from MuJoCo contacts, +0.2 per touching digit, a hold bonus that grows each step, −2 for letting go |
+| Lift v3 | Reliable grip but no lift | Holding on the table paid ~5 per step, lifting 1 cm added only +0.2 and risked the release penalty: a local optimum | Height pays 60·h from the first millimetre, smaller hold bonus and release penalty in the lift phase |
+| Lift v4 | Still no lift; in some episodes the thumb pressed on the top of the cube | `diagnose_grip.py` showed mostly side grips on average, so the likely limit is the 184 g cube's weight | Only side grips count; weight curriculum starting at 50 g |
+
+Details of the lift problem: [issue #1](../../issues/1).
 
 ## The learning problem
 
 | | |
 |---|---|
-| **Model** | MyoSuite `myoarm_relocate.xml`: arm and hand with 42 bodies, 38 arm/hand joints, 63 muscles, 67 tendons, plus a table and a 5.7 cm cube |
+| **Model** | MyoSuite `myoarm_relocate.xml`: arm and hand with 42 bodies, 38 arm/hand joints, 63 muscles, 67 tendons, plus a table and a 5.7 cm cube (184 g) |
 | **State** (148 numbers) | 38 joint angles, 38 joint velocities, cube position, palm position, palm − cube vector, 63 muscle activations |
 | **Action** (63 numbers) | One command per muscle in −1…+1, mapped to muscle excitation by a sigmoid |
 | **Step** | 10 ms (five 2 ms physics steps) |
-| **Episode** | Stage 1: 150 steps (1.5 s); stage 2: 250 steps (2.5 s) |
-| **Algorithm** | PPO (Stable-Baselines3), actor and critic MLPs with 2 × 256 ReLU units, 6 parallel environments, observation and reward normalisation |
+| **Episode** | Reach: 150 steps (1.5 s); grasp and lift: 250 steps (2.5 s) |
+| **Algorithm** | PPO (Stable-Baselines3), actor and critic MLPs with 2 × 256 ReLU units, 6 parallel environments, observation and reward normalisation, learning rate 1e-4, `target_kl` 0.02 |
 
-### Rewards
-- **Stage 1 (reach):** `1 − tanh(10·d)` for palm-to-cube distance `d`, +1 inside 5 cm, − cube displacement, − muscle effort.
-- **Stage 2a (grasp, v2):** reach term + fingertip closure + 0.2 per digit touching the cube + grip bonus + a hold bonus that grows with every step the grip lasts − a penalty for letting go. A grip is detected from MuJoCo contacts: thumb and at least one finger touching the cube from opposite sides.
-- **Stage 2b (lift):** stage 2a + cube height (only while gripped) + a bonus for every step held 5 cm or more above the table.
+### Rewards (current version)
+- **Reach:** `1 − tanh(10·d)` for palm-to-cube distance `d`, +1 inside 5 cm, − cube displacement, − muscle effort.
+- **Grasp:** reach term + fingertip closure + 0.2 per digit touching the cube + grip bonus + a hold bonus that grows with every step the grip lasts − a penalty for letting go. A grip = thumb and at least one finger touching the cube's sides from opposite directions (MuJoCo contacts), not pressing on the top face.
+- **Lift:** grasp terms (with a smaller hold bonus) + `60·h` for cube height `h` while at least two digits touch it + 3 per step while held 5 cm or more above the table with a grip.
 
 ## Repository layout
 
 ```
-reach_env.py      stage 1 task: random cube position, extra observations, reach reward
-train_reach.py    stage 1 training (PPO); --resume continues a run
-play_reach.py     replay a reach policy in the viewer, report success rate
-grasp_env.py      stage 2 task: contact-based grip detection, grasp / lift rewards, 250-step episodes
-train_grasp.py    stage 2 training; --init starts from the previous stage, --resume continues
-play_grasp.py     replay a grasp/lift policy, report grip rate, lift success, height, drops
-explore_model.py  print the model's contents and open the interactive MuJoCo viewer
-view_hand.py      look at the hand with random muscle activations
-models/           trained policies (final_model.zip + vecnormalize.pkl per stage)
+reach_env.py       stage 1 task: random cube position, extra observations, reach reward
+train_reach.py     stage 1 training (PPO); --resume continues a run
+play_reach.py      replay a reach policy in the viewer, report success rate
+grasp_env.py       stage 2 task: contact-based side-grip detection, grasp / lift rewards,
+                   250-step episodes, optional lighter cube
+train_grasp.py     stage 2 training; --init starts from the previous stage, --resume continues,
+                   --cube-mass sets the cube weight
+play_grasp.py      replay a grasp/lift policy, report grip rate, lift success, height, drops
+diagnose_grip.py   measure where each finger touches the cube while gripping (top vs sides)
+explore_model.py   print the model's contents and open the interactive MuJoCo viewer
+view_hand.py       look at the hand with random muscle activations
+models/            trained policies (final_model.zip + vecnormalize.pkl per stage)
+images/            renders and figures
 ```
 
 ## Setup
@@ -65,7 +88,7 @@ Run all scripts from this folder, not from the home folder (a `myosuite` clone t
 # look at the model
 python explore_model.py
 
-# stage 1: train, then watch and score
+# stage 1: reach
 python train_reach.py --steps 3000000
 python play_reach.py runs/reach_<time> --episodes 50 --no-view
 
@@ -73,21 +96,26 @@ python play_reach.py runs/reach_<time> --episodes 50 --no-view
 python train_grasp.py --phase grasp --init runs/reach_<time> --steps 5000000
 python play_grasp.py runs/grasp_<time> --phase grasp --episodes 50 --no-view
 
-# stage 2b: lift + hold, starting from the grasp policy
-python train_grasp.py --phase lift --init runs/grasp_<time> --steps 10000000
+# stage 2b: lift + hold, starting from the grasp policy, light cube first
+python train_grasp.py --phase lift --init runs/grasp_<time> --steps 10000000 --cube-mass 0.05
+python play_grasp.py runs/lift_<time> --phase lift --episodes 50 --no-view --cube-mass 0.05
+python diagnose_grip.py runs/lift_<time> --episodes 10
 
 # watch a saved model from this repository
 python play_reach.py models/stage1_reach --model final_model.zip
-python play_grasp.py models/stage2a_grasp_v1 --phase grasp
+python play_grasp.py models/stage2a_grasp_v2 --phase grasp
 
 # learning curves
 tensorboard --logdir runs      # then open http://localhost:6006
+
+# long runs: keep the laptop from sleeping while training
+systemd-inhibit --what=sleep:idle:handle-lid-switch --why="RL training" python train_grasp.py ...
 ```
 
 ## Roadmap
 
 1. Reach ✅
-2. Grasp and lift (in progress)
+2. Grasp ✅ (62 % held grip) · Lift (in progress: weight curriculum 50 g → 100 g → 184 g)
 3. Relocate the cube to a target (MyoSuite `myoChallengeRelocateP1-v0`)
 4. Different objects: sphere, capsule, ellipsoid, cylinder, box; 50–200 g (`myoChallengeRelocateP2-v0`)
 5. Perception layer: a depth camera and a grasp detector providing grasp targets to the policy
