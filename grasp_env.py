@@ -1,5 +1,16 @@
 """
-Stage 2 environment: GRASP (phase "grasp") and LIFT + HOLD (phase "lift").  Version 2.
+Stage 2 environment: GRASP (phase "grasp") and LIFT + HOLD (phase "lift").  Version 4.
+
+Version 4: a grip must hold the cube from the sides (thumb not pressing on the top face,
+  opposition measured horizontally). Seen in lift_20261210_2211: the thumb sometimes pinched from
+  above, which counted as a grip but pressed the cube into the table.
+  make_grasp_env(cube_mass=...) sets a lighter cube for a weight curriculum (default 184 g).
+
+Version 3 (lift phase only, after run lift_20261209_1139: grip 100 %, lift 0 %, max height ~1 cm):
+  holding the cube on the table paid ~5 per step, lifting 1 cm added only +0.2 and risked
+  the -2 release penalty plus losing the hold streak. Now the hold bonus and release penalty
+  are smaller in the lift phase, and height pays 60·h from the first millimetre.
+  The grasp phase is unchanged.
 
 Same base model and the SAME 148-number observation as stage 1, so trained
 policies load directly.
@@ -85,18 +96,26 @@ class GraspReward(gym.Wrapper):
         reach = float(np.linalg.norm(palm - obj))
 
         touching = self._contacts(obj)
+        # Version 4: a grip must hold the cube from the SIDES. Thumb and a finger must touch
+        # below the top face (contact height < 60 % of the half-width above the centre) and
+        # press from opposite sides in the HORIZONTAL plane. A thumb pressing down on the top
+        # (seen in run lift_20261210_2211) no longer counts: it pins the cube to the table.
         grip = False
+        z_max = 0.6 * CUBE_HALF
         if "thumb" in touching:
             t = np.mean(touching["thumb"], axis=0)
-            t /= np.linalg.norm(t) + 1e-9
-            for dig, pts in touching.items():
-                if dig == "thumb":
-                    continue
-                f = np.mean(pts, axis=0)
-                f /= np.linalg.norm(f) + 1e-9
-                if np.dot(t, f) < -0.2:            # finger presses from the other side
-                    grip = True
-                    break
+            th = t[:2] / (np.linalg.norm(t[:2]) + 1e-9)
+            if t[2] < z_max:
+                for dig, pts in touching.items():
+                    if dig == "thumb":
+                        continue
+                    f = np.mean(pts, axis=0)
+                    if f[2] >= z_max:
+                        continue
+                    fh = f[:2] / (np.linalg.norm(f[:2]) + 1e-9)
+                    if np.dot(th, fh) < -0.3:          # opposite sides, seen from above
+                        grip = True
+                        break
         height = float(obj[2] - Z_REST)
         return obj, reach, tip_d, touching, grip, height
 
@@ -125,12 +144,15 @@ class GraspReward(gym.Wrapper):
         lost_grip = (not grip) and self.streak >= 10
         self.streak = self.streak + 1 if grip else 0
 
+        # in the lift phase, holding on the table must NOT be the best option any more:
+        # smaller hold bonus and release penalty, so the hand dares to lift (version 3)
+        hold_w, lose_w = (0.02, 2.0) if self.phase == "grasp" else (0.005, 0.5)
         reward = (0.5 * (1.0 - np.tanh(10.0 * reach))
                   + 1.0 * closure
                   + 1.0 * touch
                   + 1.0 * grip
-                  + 0.02 * min(self.streak, 100)       # holding pays more every step, up to +2
-                  - 2.0 * lost_grip
+                  + hold_w * min(self.streak, 100)     # grasp: up to +2 per step; lift: up to +0.5
+                  - lose_w * lost_grip
                   - 0.05 * effort)
         if not grip and not self.ever_gripped:
             reward -= 1.0 * slide
@@ -138,8 +160,10 @@ class GraspReward(gym.Wrapper):
         lifted = height >= LIFT_OK
         if self.phase == "lift":
             h = float(np.clip(height, 0.0, 0.10))
-            reward += grip * 20.0 * h
-            reward += 2.0 * (grip and lifted)
+            # height pays from the first millimetre, as long as >= 2 digits touch the cube
+            # (version 3: 60·h, so 1 cm = +0.6, 5 cm = +3 per step; was 20·h and only with a full grip)
+            reward += (len(touching) >= 2) * 60.0 * h
+            reward += 3.0 * (grip and lifted)              # held up with a real grip
         self.hold = self.hold + 1 if (grip and lifted) else 0
         self.max_height = max(self.max_height, height)
         self.ever_lifted = self.ever_lifted or lifted
@@ -165,9 +189,21 @@ def _set_time_limit(env, steps):
     raise RuntimeError("TimeLimit wrapper not found")
 
 
-def make_grasp_env(seed=0, phase="grasp"):
+def set_cube_mass(env, mass_kg):
+    """Change the cube's mass (kg) and scale its rotational inertia to match."""
+    u = env.unwrapped
+    b = u.model.site_bodyid[u.object_sid]
+    old = float(u.model.body_mass[b])
+    u.model.body_mass[b] = mass_kg
+    u.model.body_inertia[b] *= mass_kg / old
+    return old
+
+
+def make_grasp_env(seed=0, phase="grasp", cube_mass=None):
     env = make_env(BASE_ENV, obs_keys=OBS_KEYS, obj_xyz_range=OBJ_XYZ_RANGE)
     _set_time_limit(env, EPISODE_STEPS)
+    if cube_mass is not None:            # weight curriculum: e.g. 0.05 -> 0.10 -> 0.184 kg
+        set_cube_mass(env, cube_mass)
     env = GraspReward(env, phase=phase)
     env.reset(seed=seed)
     return env

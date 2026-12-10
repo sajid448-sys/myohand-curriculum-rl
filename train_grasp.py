@@ -28,9 +28,10 @@ from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNorm
 from grasp_env import make_grasp_env
 
 
-def env_fn(rank, seed, phase):
+def env_fn(rank, seed, phase, cube_mass=None):
     def _init():
-        return Monitor(make_grasp_env(seed=seed + rank, phase=phase), info_keywords=("is_success",))
+        return Monitor(make_grasp_env(seed=seed + rank, phase=phase, cube_mass=cube_mass),
+                       info_keywords=("is_success",))
     return _init
 
 
@@ -44,20 +45,23 @@ if __name__ == "__main__":
     g.add_argument("--init", help="run folder of the PREVIOUS stage to start from")
     g.add_argument("--resume", help="run folder of the SAME phase to continue")
     ap.add_argument("--model", default="final_model.zip", help="model file inside that folder")
+    ap.add_argument("--cube-mass", type=float, default=None,
+                    help="cube mass in kg for a weight curriculum, e.g. 0.05 (default: 0.184)")
     args = ap.parse_args()
 
     src = args.init or args.resume
     run_dir = os.path.join("runs", time.strftime(f"{args.phase}_%Y%m%d_%H%M"))
     os.makedirs(run_dir, exist_ok=True)
-    print(f"Run folder: {run_dir}   phase: {args.phase}   from: {src}/{args.model}   envs: {args.envs}")
+    print(f"Run folder: {run_dir}   phase: {args.phase}   from: {src}/{args.model}   envs: {args.envs}"
+          f"   cube mass: {args.cube_mass or 0.184} kg")
 
-    venv = SubprocVecEnv([env_fn(i, args.seed, args.phase) for i in range(args.envs)])
+    venv = SubprocVecEnv([env_fn(i, args.seed, args.phase, args.cube_mass) for i in range(args.envs)])
     venv = VecNormalize.load(os.path.join(src, "vecnormalize.pkl"), venv)
     venv.training, venv.norm_reward = True, True
     if args.init:
         venv.ret_rms = RunningMeanStd(shape=())      # new reward -> learn its scale afresh
 
-    eval_env = VecNormalize(DummyVecEnv([env_fn(100, args.seed, args.phase)]),
+    eval_env = VecNormalize(DummyVecEnv([env_fn(100, args.seed, args.phase, args.cube_mass)]),
                             training=False, norm_reward=False)
     eval_env.obs_rms = venv.obs_rms
 

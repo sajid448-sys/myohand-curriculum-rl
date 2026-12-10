@@ -21,11 +21,12 @@ ap.add_argument("--episodes", type=int, default=10)
 ap.add_argument("--no-view", action="store_true")
 ap.add_argument("--slow", type=float, default=2.0)
 ap.add_argument("--model", default="final_model.zip")
+ap.add_argument("--cube-mass", type=float, default=None, help="cube mass in kg (default 0.184)")
 ap.add_argument("--stochastic", action="store_true",
                 help="sample actions with exploration noise, as during training")
 args = ap.parse_args()
 
-venv = DummyVecEnv([lambda: make_grasp_env(seed=1234, phase=args.phase)])
+venv = DummyVecEnv([lambda: make_grasp_env(seed=1234, phase=args.phase, cube_mass=args.cube_mass)])
 venv = VecNormalize.load(os.path.join(args.run_dir, "vecnormalize.pkl"), venv)
 venv.training, venv.norm_reward = False, False
 model = PPO.load(os.path.join(args.run_dir, args.model), device="cpu")
@@ -68,7 +69,7 @@ while ep < args.episodes:
 def pct(key):
     return 100 * np.mean([r[key] for r in rows]) if rows else 0.0
 
-print(f"\nEpisodes: {len(rows)}   phase: {args.phase}   actions: {'stochastic' if args.stochastic else 'deterministic'}")
+print(f"\nEpisodes: {len(rows)}   phase: {args.phase}   actions: {'stochastic' if args.stochastic else 'deterministic'}   cube: {args.cube_mass or 0.184} kg")
 print(f"  grip formed at some point : {pct('gripped_ever'):5.0f} %")
 print(f"  grip at end of episode    : {pct('grip_end'):5.0f} %")
 print(f"  lifted >= {100 * LIFT_OK:.0f} cm and held   : {pct('held'):5.0f} %")
