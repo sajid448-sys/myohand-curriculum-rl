@@ -17,7 +17,8 @@ All results are measured with the deterministic (noise-free) policy.
 | 2a Grasp v2 | Same, contact-based grip + reward for holding | Grip held for the final 0.5 s in **62 %**, grip formed in 76 % | 50 episodes, after 8M steps |
 | 2b Lift v2 | Lift the cube 5 cm and hold it | Grip formed in 100 %, lifted **0 %**, max height ≈ 1 cm | 10 episodes |
 | 2b Lift v3 | Rebalanced lift reward | Lifted **0 %**, max height ≈ 1.2 cm (some episodes 2–3 cm) | 10 episodes |
-| 2b Lift v4 | Side grips only + lighter cube (50 g) | training | |
+| 2b Lift v4, 50 g cube | Side grips only + weight curriculum, first step | Lifted ≥ 5 cm and held for 0.5 s in **32 %**; mean max height 3.6 cm, up to 8.7 cm; dropped 2 %; grip formed 72 % | 50 episodes, 50 g cube |
+| 2b Lift v4, 100 g cube | Next weight step | training | |
 
 Stage 1 improved from 64 % to 80 % after continuing training with stabilised PPO updates (lower learning rate, `target_kl` early stopping).
 
@@ -30,9 +31,9 @@ Most of the work in this project is reward design: the agent does exactly what t
 | Reach | The palm stopped 6–10 cm short of the cube | The success radius (3 cm) was smaller than the cube itself (5.7 cm wide) | Success and bonus at 5 cm, the cube's surface |
 | Grasp v2 | Grips formed but were let go (20 % held) | Fingers hovering near the cube paid almost as much as gripping; letting go cost nothing; the distance-based grip test flickered | Grip detected from MuJoCo contacts, +0.2 per touching digit, a hold bonus that grows each step, −2 for letting go |
 | Lift v3 | Reliable grip but no lift | Holding on the table paid ~5 per step, lifting 1 cm added only +0.2 and risked the release penalty: a local optimum | Height pays 60·h from the first millimetre, smaller hold bonus and release penalty in the lift phase |
-| Lift v4 | Still no lift; in some episodes the thumb pressed on the top of the cube | `diagnose_grip.py` showed mostly side grips on average, so the likely limit is the 184 g cube's weight | Only side grips count; weight curriculum starting at 50 g |
+| Lift v4 | Still no lift; in some episodes the thumb pressed on the top of the cube | `diagnose_grip.py` showed mostly side grips on average, so the likely limit is the 184 g cube's weight | Only side grips count; weight curriculum starting at 50 g. **Result: first lifts, 32 % success with 50 g, so weight was the main barrier** |
 
-Details of the lift problem: [issue #1](../../issues/1).
+Details: [issue #1](../../issues/1) (lift problem), [issue #2](../../issues/2) (weight curriculum).
 
 ## The learning problem
 
@@ -104,6 +105,7 @@ python diagnose_grip.py runs/lift_<time> --episodes 10
 # watch a saved model from this repository
 python play_reach.py models/stage1_reach --model final_model.zip
 python play_grasp.py models/stage2a_grasp_v2 --phase grasp
+python play_grasp.py models/stage2b_lift_50g --phase lift --cube-mass 0.05
 
 # learning curves
 tensorboard --logdir runs      # then open http://localhost:6006
@@ -115,7 +117,7 @@ systemd-inhibit --what=sleep:idle:handle-lid-switch --why="RL training" python t
 ## Roadmap
 
 1. Reach ✅
-2. Grasp ✅ (62 % held grip) · Lift (in progress: weight curriculum 50 g → 100 g → 184 g)
+2. Grasp ✅ (62 % held grip) · Lift: 50 g ✅ (32 %) → 100 g (training) → 184 g
 3. Relocate the cube to a target (MyoSuite `myoChallengeRelocateP1-v0`)
 4. Different objects: sphere, capsule, ellipsoid, cylinder, box; 50–200 g (`myoChallengeRelocateP2-v0`)
 5. Perception layer: a depth camera and a grasp detector providing grasp targets to the policy
